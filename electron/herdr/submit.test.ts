@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HerdrService } from './index';
-import { grokComposer } from './core-status';
+import { codexComposer, grokComposer } from './core-status';
+import { isBareShellScreen } from './pane-health';
 import { SUBMIT_TRIES, breaksLine, clearDraftBytes, composerDraft, composerHolds, consoleLines, consolePastes, ensureSubmitted } from './submit';
 
 // X: @Lemo369 — "in Alma's Herdr window a message sometimes fails with no
@@ -58,6 +59,26 @@ const codex = (held: string) =>
     ].join('\n');
 
 describe('composerHolds, Codex', () => {
+    it('leaves a message waiting for startup alone', async () => {
+        for (const screen of [
+            '› fix the build\n\n  Waiting for startup  · esc cancel',
+            '› fix the\r\n  build\r\n\r\n  Waiting for startup ·  esc cancel  \r\n\r\n',
+        ]) {
+            expect(codexComposer(screen)).toBe('');
+            expect(isBareShellScreen(screen)).toBe(false);
+            expect(composerHolds(screen, 'fix the build')).toBe(false);
+            expect(composerDraft('codex', screen)).toBeNull();
+            const io = { read: async () => screen, enter: async () => expect.fail('pressed Enter'), sleep: async () => {} };
+            expect(await ensureSubmitted(io, 'fix the build', 1_500)).toBe(false);
+        }
+    });
+
+    it('ignores a quoted or partial startup notice', () => {
+        expect(composerHolds('  Waiting for startup  · esc cancel\n\n' + codex('fix the build'), 'fix the build')).toBe(true);
+        expect(composerHolds(codex('fix the build\n\n  Waiting for startup  · esc cancel'), 'fix the build')).toBe(true);
+        expect(composerHolds('› fix the build\n\n  Waiting for startup  · esc cancel later', 'fix the build')).toBe(true);
+    });
+
     it('sees the paste Codex folded, and a message wrapped in its box', () => {
         expect(composerHolds(codex('[Pasted Content 1288 chars]'), '第1行\n'.repeat(40))).toBe(true);
         expect(composerHolds(codex('看一下这个函数为什么\n  会失败'), '看一下这个函数为什么会失败')).toBe(true);

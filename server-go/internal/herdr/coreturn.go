@@ -728,6 +728,7 @@ var (
 	pastedRe    = lazyre.New(`\[(?:Image|Pasted text) #\d+`)
 	codexRow    = lazyre.New(`^›[` + jsSpace + `]?([^\n\r\x{2028}\x{2029}]*)$`)
 	codexLead   = lazyre.New(`^[` + jsSpace + `]`)
+	codexQueued = lazyre.New(`^Waiting for startup[` + jsSpace + `]*·[` + jsSpace + `]*esc cancel$`)
 )
 
 // ClaudeComposer is core-status.ts claudeComposer: what waits in Claude's
@@ -837,10 +838,20 @@ func CodexComposer(screen string) (string, bool) {
 		for end < len(rows) && rows[end] != "" {
 			end++
 		}
+		footer := ""
 		for _, l := range rows[end:] {
-			if l != "" && !codexLead.MatchString(l) {
+			if l == "" {
+				continue
+			}
+			if !codexLead.MatchString(l) {
 				return "", false
 			}
+			footer = l
+		}
+		// Codex 0.180 keeps the first message visible after Enter while it
+		// starts. It will send it itself, so there is no draft to submit or clear.
+		if codexQueued.MatchString(jsonx.TrimJS(footer)) {
+			return "", true
 		}
 		parts := []string{first[1]}
 		for _, l := range rows[i+1 : end] {

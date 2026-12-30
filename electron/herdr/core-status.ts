@@ -534,7 +534,11 @@ export function codexComposer(screen: string): string | null {
         if (!first) continue;
         let end = i + 1;
         while (end < rows.length && rows[end] !== '') end++;
-        if (rows.slice(end).some(l => l !== '' && !/^\s/.test(l))) return null;
+        const footer = rows.slice(end).filter(Boolean);
+        if (footer.some(l => !/^\s/.test(l))) return null;
+        // Codex 0.180 keeps the first message visible after Enter while it
+        // starts. It will send it itself, so there is no draft to submit or clear.
+        if (/^Waiting for startup\s*·\s*esc cancel$/.test(footer.at(-1)?.trim() ?? '')) return '';
         return [first[1], ...rows.slice(i + 1, end).map(l => l.trim())].join('\n').trim();
     }
     return null;
