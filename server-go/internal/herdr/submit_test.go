@@ -68,11 +68,34 @@ func TestComposerHoldsCodex(t *testing.T) {
 		{codexBox("[Pasted Content 1288 chars]"), strings.Repeat("第1行\n", 40), true},
 		{codexBox("看一下这个函数为什么\n  会失败"), "看一下这个函数为什么会失败", true},
 		{codexBox("Ask Codex to do anything"), "fix the build", false},
+		// The startup notice in the conversation or the draft is just text.
+		{"  Waiting for startup  · esc cancel\n\n" + codexBox("fix the build"), "fix the build", true},
+		{codexBox("fix the build\n\n  Waiting for startup  · esc cancel"), "fix the build", true},
+		{"› fix the build\n\n  Waiting for startup  · esc cancel later", "fix the build", true},
 		// The talk above repeats it after a ›, with Codex's answer under it.
 		{strings.Join([]string{"› fix the build", "", "• On it."}, "\n"), "fix the build", false},
 	} {
 		if got := ComposerHolds(c.screen, c.text); got != c.want {
 			t.Errorf("ComposerHolds(%q, %q) = %v", c.screen, c.text, got)
+		}
+	}
+}
+
+func TestCodexWaitingForStartup(t *testing.T) {
+	for _, screen := range []string{
+		"› fix the build\n\n  Waiting for startup  · esc cancel",
+		"› fix the\r\n  build\r\n\r\n  Waiting for startup ·  esc cancel  \r\n\r\n",
+	} {
+		if box, ok := CodexComposer(screen); !ok || box != "" || IsBareShellScreen(screen) {
+			t.Errorf("want an empty Codex box, got %q, %v", box, ok)
+		}
+		if ComposerHolds(screen, "fix the build") || ComposerDraft("codex", screen) != "" {
+			t.Error("a queued message was treated as an editable draft")
+		}
+		a := newSubmitAgent("fix the build", math.Inf(1))
+		a.io.Read = func() (string, bool) { return screen, true }
+		if pressed, err := EnsureSubmitted(a.io, "fix the build", SubmitSettleMS); pressed || err != nil || a.enters != 0 {
+			t.Errorf("pressed=%v err=%v enters=%d", pressed, err, a.enters)
 		}
 	}
 }
