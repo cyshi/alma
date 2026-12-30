@@ -6324,6 +6324,7 @@
             "ofDone": "{{done}} trên {{total}} xong",
             "tasks": "Nhiệm vụ",
             "other": "Khác",
+            "pause": "Tạm dừng bầy đàn",
             "end": "Kết thúc bầy đàn",
             "endConfirm": "Bấm lần nữa để kết thúc",
             "openChat": "Mở trò chuyện của {{name}}",

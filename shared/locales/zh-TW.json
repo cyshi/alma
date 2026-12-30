@@ -6316,6 +6316,7 @@
             "ofDone": "{{done}}/{{total}} 完成",
             "tasks": "任務",
             "other": "其他",
+            "pause": "暫停 Swarm",
             "end": "結束 Swarm",
             "endConfirm": "再點一次結束",
             "openChat": "開啟 {{name}} 的對話",

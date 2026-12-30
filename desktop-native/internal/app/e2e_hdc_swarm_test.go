@@ -39,7 +39,7 @@ func hdcSwarmE2ESnap(posts int) map[string]any {
 	}
 	return map[string]any{
 		"etag": "e" + time.Now().Format("150405.000"), "me": "coordinator", "total": len(all),
-		"swarm": map[string]any{"id": "s1", "title": "Rate-limit uploads", "createdAt": at(0), "updatedAt": at(26), "done": nil,
+		"swarm": map[string]any{"id": "s1", "title": "Rate-limit uploads", "control": "running", "createdAt": at(0), "updatedAt": at(26), "done": nil,
 			"counts": map[string]any{"members": 5, "working": 2, "waiting": 2, "blocked": 0, "starting": 0, "stopped": 0, "done": 1, "workers": 4}, "stalls": 1},
 		"members": []map[string]any{
 			{"name": "coordinator", "role": "coordinator", "pane": "p1", "agent": "claude", "model": "claude-opus-5-5", "state": "waiting", "posts": 4, "unread": 1},
@@ -104,7 +104,9 @@ func TestE2EHdcSwarm(t *testing.T) {
 			if err := tt.Click("Overview"); err != nil {
 				t.Fatal(err)
 			}
-			e.until(t, "the overview", func() bool { return tt.HasText("Server") })
+			e.until(t, "the overview", func() bool {
+				return tt.HasText("Server") && tt.HasText("Pause swarm") && tt.HasText("End swarm")
+			})
 			e.idle(400 * time.Millisecond)
 			shot(t, tt, "hdc-swarm-overview-"+name)
 			for _, tab := range []string{"Board", "Members", "Graph"} {
@@ -182,7 +184,6 @@ func TestE2EHdcSwarmIdleCoordinatorStop(t *testing.T) {
 		defer mu.Unlock()
 		snap := hdcSwarmE2ESnap(4)
 		sw := snap["swarm"].(map[string]any)
-		sw["control"] = "running"
 		if paused {
 			sw["control"] = "paused"
 			sw["counts"].(map[string]any)["working"] = 0
@@ -210,9 +211,9 @@ func TestE2EHdcSwarmIdleCoordinatorStop(t *testing.T) {
 	e := hdcE2ESetup(t, false)
 	tt := e.tt
 	tt.Frame()
-	e.until(t, "idle coordinator's Stop", func() bool { return tt.HasText("Stop") && tt.HasText("Rate-limit uploads") })
+	e.until(t, "idle coordinator's Pause swarm", func() bool { return tt.HasText("Pause swarm") && tt.HasText("Rate-limit uploads") })
 	e.idle(350 * time.Millisecond)
-	if err := tt.Click("Stop"); err != nil {
+	if err := tt.Click("Pause swarm"); err != nil {
 		t.Fatal(err)
 	}
 	e.until(t, "confirmed pause", func() bool { return tt.HasText("Paused") && tt.HasText("Resume") })
@@ -220,5 +221,5 @@ func TestE2EHdcSwarmIdleCoordinatorStop(t *testing.T) {
 	if err := tt.Click("Resume"); err != nil {
 		t.Fatal(err)
 	}
-	e.until(t, "resumed", func() bool { return !tt.HasText("Paused") && tt.HasText("Stop") })
+	e.until(t, "resumed", func() bool { return !tt.HasText("Paused") && tt.HasText("Pause swarm") })
 }

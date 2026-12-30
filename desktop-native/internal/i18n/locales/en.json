@@ -6339,6 +6339,7 @@
             "ofDone": "{{done}} of {{total}} done",
             "tasks": "Tasks",
             "other": "Other",
+            "pause": "Pause swarm",
             "end": "End swarm",
             "endConfirm": "Click again to end",
             "openChat": "Open {{name}}'s chat",

@@ -6302,6 +6302,7 @@
             "ofDone": "{{total}} 件中 {{done}} 件完了",
             "tasks": "タスク",
             "other": "その他",
+            "pause": "Swarm を一時停止",
             "end": "Swarm を終了",
             "endConfirm": "もう一度クリックで終了",
             "openChat": "{{name}} のチャットを開く",

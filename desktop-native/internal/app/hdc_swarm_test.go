@@ -317,6 +317,25 @@ func TestHdcSwarmStillUnderReduceMotion(t *testing.T) {
 	}
 }
 
+func TestHdcSwarmStopLabel(t *testing.T) {
+	s := hdcSwarmTestSnap(t)
+	s.Swarm.Control = "running"
+	if s.stopLabel("p0") != "Pause swarm" {
+		t.Error("the coordinator pauses the whole swarm")
+	}
+	s.Me = "writer"
+	if s.stopLabel("") != "Pause swarm" || s.stopLabel("p1") != "Stop" {
+		t.Error("a worker's overview controls the swarm, its chat controls just the worker")
+	}
+	s.Me = hdcSwarmCoord
+	for _, state := range []string{"", "paused", "ended"} {
+		s.Swarm.Control = state
+		if s.stopLabel("p0") != "Stop" {
+			t.Errorf("control %q: expected a single-turn Stop", state)
+		}
+	}
+}
+
 func TestHdcSwarmWorkingBarStop(t *testing.T) {
 	for _, name := range []string{hdcSwarmCoord, "writer"} {
 		t.Run(name, func(t *testing.T) {

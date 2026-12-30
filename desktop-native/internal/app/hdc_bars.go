@@ -283,7 +283,7 @@ func (a *App) hdcWorkingBar(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, acti
 			hdcSubagentPill(c, p, ps, pl.V, false, pl.Leaving)
 		}
 		mgClock(c, "sw", start, hdcStopwatch, hdcStopwatchNext, 12, 1.4, p.MutedForeground) // mg_roll.go: the clock rolls, ticking as it paints
-		stop := i18n.T("common.stop", "Stop")
+		stop := ps.swarm.snap.stopLabel(ps.swarm.pane)
 		if stopping {
 			stop = i18n.T("chat.stopping", "Stopping…")
 		}

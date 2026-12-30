@@ -491,7 +491,7 @@ func hdcSwarmTime(s string) time.Time {
 
 // ---- The strip over the composer ----
 
-// The coordinator often waits between assignments. Keep Stop available
+// The coordinator often waits between assignments. Keep Pause available
 // even when that chat has no working bar of its own.
 func (s *hdcSwarmSnap) chatControl() string {
 	if s == nil || s.Swarm == nil || s.Swarm.Control == "" {
@@ -509,13 +509,23 @@ func (s *hdcSwarmSnap) chatControl() string {
 	return "running"
 }
 
+// The overview (no pane) and the coordinator pause the whole swarm.
+// A manual turn after Pause or End still has an ordinary Stop button.
+func (s *hdcSwarmSnap) stopLabel(pane string) string {
+	if s != nil && s.Swarm != nil && s.Swarm.Control == "running" && (pane == "" || s.Me == hdcSwarmCoord) {
+		return i18n.T("herdr.swarm.pause", "Pause swarm")
+	}
+	return i18n.T("common.stop", "Stop")
+}
+
 func (a *App) hdcSwarmControl(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, s *hdcSwarmSnap, control, pane string) {
-	label := i18n.T("common.stop", "Stop")
+	var label string
 	switch control {
 	case "running":
 		if s.Swarm.Done != nil && s.Swarm.Counts["working"]+s.Swarm.Counts["starting"] == 0 {
 			return
 		}
+		label = s.stopLabel(pane)
 	case "paused":
 		label = i18n.T("herdr.ongoing.resume", "Resume")
 	case "stopping":

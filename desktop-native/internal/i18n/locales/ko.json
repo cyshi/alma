@@ -6339,6 +6339,7 @@
             "ofDone": "{{total}}개 중 {{done}}개 완료",
             "tasks": "작업",
             "other": "기타",
+            "pause": "Swarm 일시 중지",
             "end": "Swarm 종료",
             "endConfirm": "다시 클릭하면 종료돼요",
             "openChat": "{{name}} 채팅 열기",

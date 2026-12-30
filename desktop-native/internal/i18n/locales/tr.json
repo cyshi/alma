@@ -6325,6 +6325,7 @@
       "ofDone": "{{done}}'den {{total}} tamamlandı",
       "tasks": "Görevler",
       "other": "Diğer",
+      "pause": "Sürüyü duraklat",
       "end": "Sürüyü sonlandır",
       "endConfirm": "Sonlandırmak için tekrar tıklayın",
       "openChat": "{{name}}'nin sohbetini aç",
