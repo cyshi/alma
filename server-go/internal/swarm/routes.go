@@ -47,6 +47,7 @@ func (s *Service) Register(r *router.Registry, group string) {
 	post("/api/herdr/swarm/title", func(b *jsonx.Object) (any, error) { return s.Title(b) })
 	post("/api/herdr/swarm/plan", func(b *jsonx.Object) (any, error) { return s.Plan(b) })
 	post("/api/herdr/swarm/channel", func(b *jsonx.Object) (any, error) { return s.ChannelOp(b) })
+	post("/api/herdr/swarm/pause", func(b *jsonx.Object) (any, error) { return s.Pause(b) })
 	post("/api/herdr/swarm/end", func(b *jsonx.Object) (any, error) { return s.End(b) })
 }
 

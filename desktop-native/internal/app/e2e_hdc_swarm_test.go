@@ -3,6 +3,7 @@
 package app
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"sync"
@@ -167,4 +168,57 @@ func TestE2EHdcSwarmLongBoard(t *testing.T) {
 	if !tt.HasText("More") {
 		t.Error("a long brief has no More")
 	}
+}
+
+// The coordinator has no working bar. Its strip must still stop all the
+// workers, and the same control resumes them after the server confirms.
+func TestE2EHdcSwarmIdleCoordinatorStop(t *testing.T) {
+	var mu sync.Mutex
+	paused := false
+	hdcE2ESel = func(sel *hdcSel) { sel.Pane.AgentStatus = "idle" }
+	hdcE2EScreen = func(id, text string) string { return "❯ " }
+	hdcFakeSwarm = func(r *http.Request) any {
+		mu.Lock()
+		defer mu.Unlock()
+		snap := hdcSwarmE2ESnap(4)
+		sw := snap["swarm"].(map[string]any)
+		sw["control"] = "running"
+		if paused {
+			sw["control"] = "paused"
+			sw["counts"].(map[string]any)["working"] = 0
+		}
+		return snap
+	}
+	hdcE2EMux = func(mux *http.ServeMux) {
+		mux.HandleFunc("/api/herdr/swarm/pause", func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			var b struct {
+				ID, Pane string
+				Paused   *bool
+			}
+			if json.NewDecoder(r.Body).Decode(&b) != nil || b.ID != "s1" || b.Pane != "p1" || b.Paused == nil || *b.Paused == paused {
+				t.Errorf("pause request: %+v", b)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			paused = *b.Paused
+			w.Write([]byte(`{"ok":true}`))
+		})
+	}
+	t.Cleanup(func() { hdcE2ESel, hdcE2EScreen, hdcFakeSwarm, hdcE2EMux = nil, nil, nil, nil })
+	e := hdcE2ESetup(t, false)
+	tt := e.tt
+	tt.Frame()
+	e.until(t, "idle coordinator's Stop", func() bool { return tt.HasText("Stop") && tt.HasText("Rate-limit uploads") })
+	e.idle(350 * time.Millisecond)
+	if err := tt.Click("Stop"); err != nil {
+		t.Fatal(err)
+	}
+	e.until(t, "confirmed pause", func() bool { return tt.HasText("Paused") && tt.HasText("Resume") })
+	e.idle(350 * time.Millisecond)
+	if err := tt.Click("Resume"); err != nil {
+		t.Fatal(err)
+	}
+	e.until(t, "resumed", func() bool { return !tt.HasText("Paused") && tt.HasText("Stop") })
 }

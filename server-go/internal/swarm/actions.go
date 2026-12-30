@@ -118,6 +118,10 @@ func (s *Service) Add(b *jsonx.Object) (*AddResult, error) {
 		st.Members.Set(&Member{Name: Coordinator, Role: "coordinator", PaneID: pane, Agent: agent, Channels: []string{Main}, JoinedAt: now})
 		adder = st.Members.Get(Coordinator)
 	}
+	if st.held(adder) {
+		s.mu.Unlock()
+		return nil, errHeld()
+	}
 	res, started, err := s.addMembers(st, adder, b, name, brief, tasks, n)
 	s.mu.Unlock()
 	if err != nil {
@@ -283,6 +287,7 @@ func (s *Service) addMembers(st *State, adder *Member, b *jsonx.Object, name, br
 			m.Group = name
 		}
 		st.Members.Set(m)
+		m.inFlight++
 		l.startedAt[x] = s.now()
 		own := brief
 		if i < len(tasks) {
@@ -317,6 +322,11 @@ type startOutcome struct {
 
 func (s *Service) startMember(host Host, st *State, j startJob) (o startOutcome) {
 	m := j.m
+	defer func() {
+		s.mu.Lock()
+		s.startFinished(st, m)
+		s.mu.Unlock()
+	}()
 	intro := ""
 	failWith := func(err error) {
 		msg := err.Error()
@@ -324,7 +334,11 @@ func (s *Service) startMember(host Host, st *State, j startJob) (o startOutcome)
 		// A chat that opened but stopped at its trust screen is still a
 		// member: its first message goes once the user answers the screen
 		// and the agent waits.
-		if x := paneInErr.FindStringSubmatch(msg); x != nil {
+		if e, ok := err.(*Error); ok && e.Code == "swarm_held" {
+			// Stop won the race with workspace creation. Keep the exact
+			// numbered assignment so Resume can open it for the first time.
+			m.Intro = intro
+		} else if x := paneInErr.FindStringSubmatch(msg); x != nil {
 			m.PaneID = x[1]
 			m.Intro = intro
 		} else {
@@ -369,7 +383,7 @@ func (s *Service) startMember(host Host, st *State, j startJob) (o startOutcome)
 		body.Set("args", stringsAny(args))
 	}
 	s.mu.Unlock()
-	r, err := host.Start(body)
+	r, err := s.startUnlessHeld(host, st, m, body)
 	if err != nil {
 		failWith(err)
 		return o
@@ -474,7 +488,7 @@ func (s *Service) Wait(ctx context.Context, q *jsonx.Object) (*WaitResult, error
 	if len(found) > 0 {
 		seq := found[len(found)-1].Seq
 		last = seq
-		if seq > m.LastReadSeq {
+		if seq > m.LastReadSeq && !st.held(m) {
 			m.LastReadSeq = seq
 			s.save(st)
 		}
@@ -508,6 +522,9 @@ func (s *Service) PostText(b *jsonx.Object) (*PostOf, error) {
 	st, from, err := s.actor(b)
 	if err != nil {
 		return nil, err
+	}
+	if st.Ended {
+		return nil, errHeld()
 	}
 	channel := strings.ToLower(trimHash(jsonx.TrimJS(str(b.Val("channel")))))
 	if channel != "" && channel != Main && !openChannel(st, channel) {
@@ -567,7 +584,7 @@ func (s *Service) Read(q *jsonx.Object) (*TextOf, error) {
 	if len(posts) > 0 {
 		last = posts[len(posts)-1].Seq
 	}
-	if m.LastReadSeq < last {
+	if m.LastReadSeq < last && !st.held(m) {
 		m.LastReadSeq = last
 		s.save(st)
 	}
@@ -617,7 +634,9 @@ func (s *Service) Status(q *jsonx.Object) (*StatusOf, error) {
 		tasks, _ = p.Val("tasks").(*jsonx.Object)
 	}
 	done := ""
-	if st.Done != nil {
+	if st.Paused {
+		done = " — paused"
+	} else if st.Done != nil {
 		done = " — done"
 	}
 	lines := []string{fmt.Sprintf("Swarm \"%s\" (%s)%s", st.Title, st.ID, done)}
@@ -629,7 +648,9 @@ func (s *Service) Status(q *jsonx.Object) (*StatusOf, error) {
 			}
 		}
 		tag := stateOf(states, x.Name)
-		if x.Done {
+		if x.Paused && !x.Killed {
+			tag = "paused"
+		} else if x.Done {
 			tag = "done"
 		}
 		var b strings.Builder
@@ -790,6 +811,16 @@ func (s *Service) Model(b *jsonx.Object) (*OK, error) {
 		s.mu.Unlock()
 		return nil, fail(409, "busy", "@"+name+" is in the middle of a turn; try when it waits")
 	}
+	if st.held(t) {
+		s.mu.Unlock()
+		return nil, errHeld()
+	}
+	t.inFlight++
+	defer func() {
+		s.mu.Lock()
+		s.startFinished(st, t)
+		s.mu.Unlock()
+	}()
 	pane := t.PaneID
 	s.liveOf(st.ID).promptedAt[t.Name] = s.now()
 	s.mu.Unlock()
@@ -800,7 +831,7 @@ func (s *Service) Model(b *jsonx.Object) (*OK, error) {
 	body := jsonx.NewObject()
 	body.Set("text", "/model "+model)
 	body.Set("pane", pane)
-	if _, err := h.Start(body); err != nil {
+	if _, err := s.startUnlessHeld(h, st, t, body); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
@@ -1068,21 +1099,6 @@ func (s *Service) ChannelOp(b *jsonx.Object) (*ChannelsOf, error) {
 	return &ChannelsOf{append([]Channel{}, st.Channels...), yours}, nil
 }
 
-// End: the person ends a swarm from the panel; it is marked done, its
-// chats stay open.
-func (s *Service) End(b *jsonx.Object) (*OK, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, err := s.forYou(b)
-	if err != nil {
-		return nil, err
-	}
-	if st.Done == nil {
-		s.finish(st, "Ended from the swarm panel.")
-	}
-	return &OK{true}, nil
-}
-
 // finish marks st done, by the person. Call with s.mu held.
 func (s *Service) finish(st *State, why string) {
 	s.append(st, You, "[done] "+why, "", "system")
@@ -1284,9 +1300,9 @@ func (s *Service) Snapshot(q *jsonx.Object) *jsonx.Object {
 		if p := panes[st.Members.Get(e.Name).PaneID]; p != nil {
 			tt = p.TurnTitle
 		}
-		parts[i] = e.Name + ":" + e.State + ":" + tt
+		parts[i] = e.Name + ":" + e.State + ":" + st.Members.Get(e.Name).control() + ":" + tt
 	}
-	etag := fmt.Sprintf("%s|%d|%s", st.UpdatedAt, last, strings.Join(parts, ","))
+	etag := fmt.Sprintf("%s|%d|%s|%s", st.UpdatedAt, last, st.control(), strings.Join(parts, ","))
 	if q.Val("etag") == etag {
 		out.Set("unchanged", true)
 		out.Set("etag", etag)
@@ -1343,6 +1359,7 @@ func (s *Service) Snapshot(q *jsonx.Object) *jsonx.Object {
 		o.Set("group", orNil(m.Group))
 		o.Set("state", stateOf(states, m.Name))
 		o.Set("done", m.Done)
+		o.Set("control", m.control())
 		o.Set("posts", mine)
 		o.Set("lastPostAt", lastAt)
 		o.Set("activity", activity)
@@ -1356,6 +1373,8 @@ func (s *Service) Snapshot(q *jsonx.Object) *jsonx.Object {
 	sw := jsonx.NewObject()
 	sw.Set("id", st.ID)
 	sw.Set("title", st.Title)
+	sw.Set("control", st.control())
+	sw.Set("ended", st.Ended)
 	sw.Set("createdAt", st.CreatedAt)
 	sw.Set("updatedAt", st.UpdatedAt)
 	sw.Set("workspaceId", st.WorkspaceID)

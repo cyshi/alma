@@ -2,12 +2,15 @@ package app
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yetone/alma/desktop-native/internal/herdr"
 	"github.com/yetone/alma/desktop-native/internal/theme"
 )
 
@@ -311,5 +314,31 @@ func TestHdcSwarmStillUnderReduceMotion(t *testing.T) {
 		if tt.FramePending() == still {
 			t.Errorf("reduce motion %v: frame pending %v", still, !still)
 		}
+	}
+}
+
+func TestHdcSwarmWorkingBarStop(t *testing.T) {
+	for _, name := range []string{hdcSwarmCoord, "writer"} {
+		t.Run(name, func(t *testing.T) {
+			s := hdcSwarmTestSnap(t)
+			s.Me, s.Swarm.Control = name, "running"
+			m := s.member(name)
+			m.Control = "running"
+			host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var b map[string]any
+				if r.URL.Path != "/api/herdr/swarm/pause" || json.NewDecoder(r.Body).Decode(&b) != nil || b["pane"] != m.Pane || b["paused"] != true || b["chatStop"] != true {
+					t.Errorf("wrong Stop target: %s %v", r.URL.Path, b)
+				}
+				w.Write([]byte(`{"ok":true}`))
+			}))
+			defer host.Close()
+			sel := &hdcSel{Pane: herdr.ChatPane{ID: m.Pane}, Backend: herdr.NewChatBackend("local", host.URL)}
+			for _, state := range []string{"running", "paused", "ended"} {
+				s.Swarm.Control = state // the poll can be two seconds behind
+				if err := hdcStopChat(t.Context(), sel, s); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
 	}
 }

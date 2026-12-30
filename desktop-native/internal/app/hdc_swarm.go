@@ -44,6 +44,8 @@ type hdcSwarmSnap struct {
 }
 
 type hdcSwarmInfo struct {
+	Control   string `json:"control"` // absent on older hosts
+	Ended     bool   `json:"ended"`
 	ID        string `json:"id"`
 	Title     string `json:"title"`
 	CreatedAt string `json:"createdAt"`
@@ -62,6 +64,7 @@ type hdcSwarmInfo struct {
 }
 
 type hdcSwarmMember struct {
+	Control  string   `json:"control"`
 	Name     string   `json:"name"`
 	Role     string   `json:"role"`
 	Pane     string   `json:"pane"`
@@ -139,17 +142,18 @@ func hdcSwarmDecode(v any) (*hdcSwarmSnap, bool) {
 // ---- State ----
 
 type hdcSwarmSt struct {
-	pane    string // the chat snap is for
-	snap    *hdcSwarmSnap
-	kick    chan struct{}
-	open    bool
-	pres    presence
-	tab     string // overview | board | members | graph
-	draft   string
-	channel string // the board's filter, "" for every channel
-	focus   bool
-	sending bool
-	err     string
+	pane     string // the chat snap is for
+	snap     *hdcSwarmSnap
+	kick     chan struct{}
+	open     bool
+	pres     presence
+	tab      string // overview | board | members | graph
+	draft    string
+	channel  string // the board's filter, "" for every channel
+	focus    bool
+	sending  bool
+	stopping bool
+	err      string
 	// seen is the last post read; arrived, when later ones came in, for
 	// the board's rise and the graph's travelling dots.
 	seen     int
@@ -487,7 +491,55 @@ func hdcSwarmTime(s string) time.Time {
 
 // ---- The strip over the composer ----
 
-func (a *App) hdcSwarmStrip(c *ui.Context, p *theme.Palette, ps *hdcPaneSt) {
+// The coordinator often waits between assignments. Keep Stop available
+// even when that chat has no working bar of its own.
+func (s *hdcSwarmSnap) chatControl() string {
+	if s == nil || s.Swarm == nil || s.Swarm.Control == "" {
+		return ""
+	}
+	if s.Swarm.Control != "running" {
+		return s.Swarm.Control
+	}
+	if s.Me != hdcSwarmCoord {
+		if m := s.member(s.Me); m != nil {
+			return m.Control
+		}
+		return ""
+	}
+	return "running"
+}
+
+func (a *App) hdcSwarmControl(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, s *hdcSwarmSnap, control, pane string) {
+	label := i18n.T("common.stop", "Stop")
+	switch control {
+	case "running":
+		if s.Swarm.Done != nil && s.Swarm.Counts["working"]+s.Swarm.Counts["starting"] == 0 {
+			return
+		}
+	case "paused":
+		label = i18n.T("herdr.ongoing.resume", "Resume")
+	case "stopping":
+		label = i18n.T("chat.stopping", "Stopping…")
+	case "retry":
+		label = i18n.T("common.retry", "Retry")
+	default:
+		return
+	}
+	b := hdcSwarmBtn(c, p, nil, label).Shrink(0).Disabled(ps.swarm.sending || ps.swarm.stopping || control == "stopping")
+	if b.Clicked() {
+		body := map[string]any{"id": s.Swarm.ID, "paused": control != "paused"}
+		if pane != "" {
+			body["pane"] = pane
+		}
+		if s.Swarm.Ended {
+			a.hdcSwarmCall(ps, "/api/herdr/swarm/end", body)
+		} else {
+			a.hdcSwarmCall(ps, "/api/herdr/swarm/pause", body)
+		}
+	}
+}
+
+func (a *App) hdcSwarmStrip(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, workingBar bool) {
 	st := &ps.swarm
 	s := st.snap
 	shown := s != nil && s.Swarm != nil
@@ -495,8 +547,11 @@ func (a *App) hdcSwarmStrip(c *ui.Context, p *theme.Palette, ps *hdcPaneSt) {
 		if s == nil || s.Swarm == nil {
 			return
 		}
-		ui.Column(c.Key("hdc-swarm-pad")).FillWidth().Padding(0, 6.5, 4.875, 6.5).Children(func() {
+		ui.Row(c.Key("hdc-swarm-pad")).FillWidth().AlignItems(ui.Center).Gap(6.5).Padding(0, 6.5, 4.875, 6.5).Children(func() {
 			a.hdcSwarmStripBody(c, p, ps, s)
+			if !workingBar && (s.Me == hdcSwarmCoord || s.Swarm.Control == "running") {
+				a.hdcSwarmControl(c.Key("control"), p, ps, s, s.chatControl(), st.pane)
+			}
 		})
 	})
 	a.hdcSwarmPanel(c, p, ps)
@@ -505,7 +560,7 @@ func (a *App) hdcSwarmStrip(c *ui.Context, p *theme.Palette, ps *hdcPaneSt) {
 func (a *App) hdcSwarmStripBody(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, s *hdcSwarmSnap) {
 	st := &ps.swarm
 	title := hdcSwarmTitle(s)
-	b := ui.ButtonBase(c.Key("hdc-swarm-strip")).FillWidth().MinHeight(34).AlignItems(ui.Center).Gap(8.125).Radius(12).
+	b := ui.ButtonBase(c.Key("hdc-swarm-strip")).Grow(1).MinWidth(0).MinHeight(34).AlignItems(ui.Center).Gap(8.125).Radius(12).
 		Padding(4.875, 9.75, 4.875, 8.125).Border(1, p.Border.Alpha(.7)).Label(i18n.T("herdr.swarm.open", "Open the swarm")).
 		Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, .06))
 	bg := p.Background.Alpha(.95)
@@ -546,6 +601,11 @@ func (a *App) hdcSwarmStripBody(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, 
 		ui.Text(c.Key("t"), title).FontSize(13).FontWeight(600).LineHeight(1.4).TextColor(p.Foreground).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1).TextAlign(ui.Start)
 		var parts []string
 		switch {
+		case s.chatControl() == "paused":
+			parts = append(parts, i18n.T("herdr.ongoing.paused", "Paused"))
+		case s.chatControl() == "retry":
+			parts = append(parts, i18n.T("common.failed", "Failed"))
+		case s.chatControl() == "stopping":
 		case s.Swarm.Done != nil:
 			parts = append(parts, i18n.T("herdr.swarm.done", "Done"))
 		default:
@@ -860,15 +920,19 @@ func (a *App) hdcSwarmOverview(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, s
 					})
 				}
 			})
-			if s.Swarm.Done == nil {
-				ui.Row(c.Key("foot")).FillWidth().Justify(ui.End).Padding(0, hdcSwarmBleed).Children(func() {
+			if !s.Swarm.Ended || s.Swarm.Control == "retry" {
+				ui.Row(c.Key("foot")).FillWidth().Justify(ui.End).Gap(6.5).Padding(0, hdcSwarmBleed).Children(func() {
+					a.hdcSwarmControl(c.Key("control"), p, ps, s, s.Swarm.Control, "")
+					if s.Swarm.Ended || (s.Swarm.Done != nil && s.Swarm.Control == "") {
+						return
+					}
 					armed := st.armed == "end" && time.Since(st.armedAt) < 3*time.Second
 					label := i18n.T("herdr.swarm.end", "End swarm")
 					if armed {
 						label = i18n.T("herdr.swarm.endConfirm", "Click again to end")
 						c.After(3*time.Second - time.Since(st.armedAt))
 					}
-					b := hdcSwarmBtn(c.Key("end"), p, nil, label)
+					b := hdcSwarmBtn(c.Key("end"), p, nil, label).Disabled(st.sending || st.stopping)
 					if armed {
 						b.Border(1, p.Destructive)
 					}
@@ -1064,6 +1128,10 @@ func (a *App) hdcSwarmTaskRow(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, m 
 // hdcSwarmStateNote is a member's state in a word, when it is news: one at
 // work shows its breathing dot and what it does, one done its tick.
 func hdcSwarmStateNote(c *ui.Context, p *theme.Palette, m *hdcSwarmMember) {
+	if m.Control == "paused" && m.State != "killed" {
+		ui.Text(c, i18n.T("herdr.ongoing.paused", "Paused")).FontSize(12).TextColor(p.MutedForeground).SingleLine().Shrink(0)
+		return
+	}
 	if m.Done || m.State == "working" {
 		return
 	}
@@ -1108,6 +1176,12 @@ func (a *App) hdcSwarmCall(ps *hdcPaneSt, path string, body map[string]any) {
 			}
 		}
 		a.update(func() {
+			if st.pane != sel.Pane.ID {
+				return
+			}
+			if msg != "" && (path == "/api/herdr/swarm/pause" || path == "/api/herdr/swarm/end") {
+				a.showToast(msg)
+			}
 			st.sending, st.err = false, msg
 			st.refresh()
 		})
@@ -1300,7 +1374,9 @@ func (a *App) hdcSwarmBoard(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, s *h
 			}
 		})
 	})
-	a.hdcSwarmComposer(c.Key("composer"), p, ps, s)
+	if !s.Swarm.Ended {
+		a.hdcSwarmComposer(c.Key("composer"), p, ps, s)
+	}
 }
 
 func hdcContains(xs []string, x string) bool {
@@ -1652,6 +1728,9 @@ func (a *App) hdcSwarmMemberRow(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, 
 		})
 		if open.Clicked() {
 			a.hdcSwarmOpenChat(ps, m)
+		}
+		if !killed && s.Swarm.Control == "running" && (m.Control == "paused" || m.Control == "retry") {
+			a.hdcSwarmControl(c.Key("resume"), p, ps, s, m.Control, m.Pane)
 		}
 		var meta []string
 		if m.Agent != "" {

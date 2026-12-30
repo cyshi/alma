@@ -7,6 +7,7 @@ package app
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -286,7 +287,7 @@ func (a *App) hdcWorkingBar(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, acti
 		if stopping {
 			stop = i18n.T("chat.stopping", "Stopping…")
 		}
-		b := hdcBarGhostBtn(c, p, "stop", stop).Disabled(stopping)
+		b := hdcBarGhostBtn(c, p, "stop", stop).Disabled(stopping || ps.swarm.stopping)
 		b.Children(func() {
 			if stopping {
 				hdcSpin(c, 9.75, p.MutedForeground)
@@ -306,10 +307,16 @@ func (a *App) hdcWorkingBar(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, acti
 				a.hds.reg.Activity(sel.HostID).Stopped(sel.Pane.ID)
 			}
 			stopSquad := a.lgStopWithLead(sel)
+			swarm := ps.swarm.snap
+			ps.swarm.stopping = true
 			go func() {
-				ctx, cancel := context.WithTimeout(a.ctxOrBg(), 10*time.Second)
+				ctx, cancel := context.WithTimeout(a.ctxOrBg(), 30*time.Second)
 				defer cancel()
-				err := sel.Backend.StopTurn(ctx, sel.Pane.ID)
+				err := hdcStopChat(ctx, sel, swarm)
+				a.update(func() {
+					ps.swarm.stopping = false
+					ps.swarm.refresh()
+				})
 				stopSquad(err == nil)
 				if err != nil {
 					a.update(func() {
@@ -321,6 +328,31 @@ func (a *App) hdcWorkingBar(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, acti
 			}()
 		}
 	})
+}
+
+// Only the person's Stop does this. Stop-for-send and other temporary
+// interrupts must leave the swarm running.
+func hdcStopChat(ctx context.Context, sel *hdcSel, swarm *hdcSwarmSnap) error {
+	// The first snapshot can still be on its way. Resolve membership on
+	// the host for this click, falling back to a single turn outside a swarm.
+	if swarm == nil || (swarm.Swarm != nil && swarm.Swarm.Control != "") {
+		r, err := sel.Backend.Post(ctx, "/api/herdr/swarm/pause", map[string]any{
+			"pane": sel.Pane.ID, "paused": true, "chatStop": true,
+		})
+		if err != nil {
+			return err
+		}
+		if v, ok := r.JSON.(map[string]any); r.OK && ok && v["ok"] == true {
+			return nil
+		}
+		if !r.OK && r.Status != 404 {
+			if msg, ok := chatJSONError(r.JSON); ok {
+				return errors.New(msg)
+			}
+			return errors.New(i18n.T("herdr.errors.http", "The computer answered with HTTP {{status}}.", "status", strconv.Itoa(r.Status)))
+		}
+	}
+	return sel.Backend.StopTurn(ctx, sel.Pane.ID)
 }
 
 // hdcRestartBar is RestartBar: quitting, reopening, back; or what failed.

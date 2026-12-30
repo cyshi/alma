@@ -31,12 +31,13 @@ type fakeCall struct {
 }
 
 type fakeHerdr struct {
-	mu     sync.Mutex
-	panes  []*fakePane
-	starts []*jsonx.Object
-	calls  []fakeCall
-	next   int
-	fail   string
+	mu        sync.Mutex
+	panes     []*fakePane
+	starts    []*jsonx.Object
+	calls     []fakeCall
+	next      int
+	fail      string
+	ignoreEsc int
 }
 
 func (f *fakeHerdr) Panes() map[string]*Pane {
@@ -88,6 +89,13 @@ func (f *fakeHerdr) Call(method string, params *jsonx.Object) error {
 	f.calls = append(f.calls, fakeCall{method, params})
 	keep := f.panes[:0]
 	for _, p := range f.panes {
+		if method == "pane.send_keys" && p.id == str(params.Val("pane_id")) && reflect.DeepEqual(params.Val("keys"), []any{"esc"}) {
+			if f.ignoreEsc > 0 {
+				f.ignoreEsc--
+			} else {
+				p.status = "idle"
+			}
+		}
 		if (method == "pane.close" && p.id == str(params.Val("pane_id"))) || (method == "tab.close" && p.tab == str(params.Val("tab_id"))) {
 			continue
 		}
@@ -154,7 +162,7 @@ func newRig(t *testing.T) *rig {
 }
 
 func (r *rig) make() *Service {
-	return New(Options{
+	s := New(Options{
 		Dir:  r.dir,
 		Host: func() Host { return r.herdr },
 		Now: func() float64 {
@@ -164,6 +172,8 @@ func (r *rig) make() *Service {
 		},
 		Git: func(string, ...string) (string, error) { return "", errors.New("no git in tests") },
 	})
+	s.stopDelay = 5 * time.Millisecond
+	return s
 }
 
 func (r *rig) advance(ms float64) {
@@ -788,6 +798,12 @@ func TestRoutes(t *testing.T) {
 		t.Fatal(code, out)
 	}
 	if code, out = do("GET", "/api/herdr/swarm/read?pane=w1:p2&since=0", ""); code != 200 || !strings.Contains(out["text"].(string), "@parser b") {
+		t.Fatal(code, out)
+	}
+	if code, _ = do("POST", "/api/herdr/swarm/pause", `{"pane":"w1:p1","paused":true}`); code != 200 {
+		t.Fatal(code)
+	}
+	if code, out = do("GET", "/api/herdr/swarm?pane=w1:p1", ""); code != 200 || out["swarm"].(map[string]any)["control"] != "paused" {
 		t.Fatal(code, out)
 	}
 	if code, _ = do("POST", "/api/herdr/swarm/end", `{"pane":"w1:p1"}`); code != 200 {

@@ -124,7 +124,8 @@ type liveState struct {
 
 // Service is SwarmService.
 type Service struct {
-	o Options
+	o         Options
+	stopDelay time.Duration
 
 	mu      sync.Mutex
 	order   []string // the Map's order: load, then creation
@@ -143,7 +144,7 @@ type Service struct {
 
 // New loads the swarms under o.Dir.
 func New(o Options) *Service {
-	s := &Service{o: o, swarms: map[string]*State{}, posts: map[string][]*Post{}, plans: map[string]any{}, live: map[string]*liveState{}, waiters: map[int]chan struct{}{}}
+	s := &Service{o: o, stopDelay: 2500 * time.Millisecond, swarms: map[string]*State{}, posts: map[string][]*Post{}, plans: map[string]any{}, live: map[string]*liveState{}, waiters: map[int]chan struct{}{}}
 	s.load()
 	return s
 }
@@ -262,28 +263,29 @@ func hasMembers(raw []byte) bool {
 	return ok && string(bytes.TrimSpace(m)) != "null"
 }
 
-func (s *Service) save(st *State) {
+func (s *Service) save(st *State) error {
 	st.UpdatedAt = isoOf(s.now())
 	dir := s.dirOf(st.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		log.Printf("[swarm] save %s %v", st.ID, err)
-		return
+		return err
 	}
 	b, err := marshalIndentJS(st)
 	if err != nil {
 		log.Printf("[swarm] save %s %v", st.ID, err)
-		return
+		return err
 	}
 	tmp := filepath.Join(dir, fmt.Sprintf("swarm.json.%d.tmp", os.Getpid()))
 	if err := os.WriteFile(tmp, b, 0o644); err != nil {
 		log.Printf("[swarm] save %s %v", st.ID, err)
-		return
+		return err
 	}
 	if err := os.Rename(tmp, filepath.Join(dir, "swarm.json")); err != nil {
 		log.Printf("[swarm] save %s %v", st.ID, err)
-		return
+		return err
 	}
 	s.changed(st.ID)
+	return nil
 }
 
 // marshalIndentJS is JSON.stringify(v, null, 2).
@@ -500,6 +502,12 @@ func (s *Service) Sweep() {
 	defer s.mu.Unlock()
 	for _, id := range s.order {
 		st := s.swarms[id]
+		// A restart can fall between persisting the hold and confirming
+		// the interrupts. Finish just those stops once herdr is online.
+		s.retryPending(st)
+		if st.Paused || st.Ended {
+			continue
+		}
 		if st.Done != nil && s.now()-parseISO(st.Done.At) > 60*60_000 {
 			continue
 		}
@@ -515,7 +523,7 @@ func (s *Service) sweepOne(st *State, panes map[string]*Pane) {
 	pending := map[string]int{}
 	dirty := false
 	for _, m := range st.Members.Values() {
-		if m.Killed {
+		if m.Killed || m.Paused {
 			continue
 		}
 		state := stateOf(states, m.Name)
@@ -530,6 +538,10 @@ func (s *Service) sweepOne(st *State, panes map[string]*Pane) {
 		}
 		todo := PendingFor(m, posts)
 		pending[m.Name] = len(todo)
+		if m.PaneID == "" && m.Intro != "" && m.inFlight == 0 {
+			s.revive(st, m, nil, false)
+			continue
+		}
 		if state == "stopped" && len(todo) > 0 && m.Role == "worker" {
 			_, left := panes[m.PaneID]
 			s.revive(st, m, todo, left)
@@ -667,7 +679,6 @@ func (s *Service) revive(st *State, m *Member, todo []*Post, paneLeft bool) {
 			brief = briefText(p.Text)
 		}
 	}
-	last := todo[len(todo)-1].Seq
 	shown := todo[max(0, len(todo)-8):]
 	lines := make([]string, len(shown))
 	for i, p := range shown {
@@ -681,9 +692,13 @@ func (s *Service) revive(st *State, m *Member, todo []*Post, paneLeft bool) {
 		"\n\nYour agent in this chat had exited, so this one picks up your piece. Catch up first with `alma swarm read --since 0`. What woke you:\n\n" +
 		strings.Join(lines, "\n\n")
 	before := m.LastReadSeq
-	m.LastReadSeq = max(m.LastReadSeq, last)
-	w := last
-	m.WokeAt = &w
+	if len(todo) == 0 {
+		text = m.Intro
+	} else {
+		last := todo[len(todo)-1].Seq
+		m.LastReadSeq = max(m.LastReadSeq, last)
+		m.WokeAt = &last
+	}
 	s.save(st)
 	body := jsonx.NewObject()
 	body.Set("text", text)
@@ -703,8 +718,9 @@ func (s *Service) revive(st *State, m *Member, todo []*Post, paneLeft bool) {
 		body.Set("args", stringsAny(args))
 	}
 	oldPane := m.PaneID
+	m.inFlight++
 	go func() {
-		r, err := h.Start(body)
+		r, err := s.startUnlessHeld(h, st, m, body)
 		if err == nil && paneLeft && oldPane != r.PaneID {
 			// The agent exited and left its shell: that pane goes, the new
 			// chat takes its place.
@@ -712,10 +728,16 @@ func (s *Service) revive(st *State, m *Member, todo []*Post, paneLeft bool) {
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		defer s.startFinished(st, m)
 		if err != nil {
 			log.Printf("[swarm] revive %s %s %v", st.ID, m.Name, err)
 			m.LastReadSeq = before
+			if st.held(m) {
+				delete(l.revivedAt, m.Name)
+				delete(l.startedAt, m.Name)
+			}
 		} else {
+			m.Intro = ""
 			m.PaneID = r.PaneID
 		}
 		s.save(st)
@@ -769,19 +791,19 @@ func (s *Service) prompt(st *State, m *Member, text string, failed func()) {
 	body.Set("text", text)
 	body.Set("pane", m.PaneID)
 	name := m.Name
+	m.inFlight++
 	go func() {
-		_, err := h.Start(body)
+		_, err := s.startUnlessHeld(h, st, m, body)
 		s.mu.Lock()
 		l.promptedAt[name] = s.now()
-		s.mu.Unlock()
 		if err != nil {
 			log.Printf("[swarm] deliver %s %s %v", st.ID, name, err)
 			if failed != nil {
-				s.mu.Lock()
 				failed()
-				s.mu.Unlock()
 			}
 		}
+		s.startFinished(st, m)
+		s.mu.Unlock()
 		time.AfterFunc(3*time.Second, func() {
 			s.mu.Lock()
 			delete(l.delivering, name)
@@ -833,7 +855,9 @@ func (s *Service) append(st *State, from, text, channel, kind string) *Post {
 		}
 	}
 	if w := st.Members.Get(from); w != nil {
-		w.LastReadSeq = max(w.LastReadSeq, post.Seq)
+		if !st.held(w) {
+			w.LastReadSeq = max(w.LastReadSeq, post.Seq)
+		}
 		if w.Role == "worker" && post.Kind == "done" {
 			w.Done = true
 		}
@@ -849,7 +873,7 @@ func (s *Service) append(st *State, from, text, channel, kind string) *Post {
 	}
 	// New work on a finished swarm opens it again: the person's post, or
 	// the coordinator handing some out.
-	if st.Done != nil && post.Seq > st.Done.Seq && len(post.To) > 0 && (from == You || (from == Coordinator && !IsSwarmDone(body))) {
+	if !st.Ended && st.Done != nil && post.Seq > st.Done.Seq && len(post.To) > 0 && (from == You || (from == Coordinator && !IsSwarmDone(body))) {
 		st.Done = nil
 	}
 	if from != MonitorName {

@@ -58,6 +58,14 @@ type Member struct {
 	Workdir     string   `json:"workdir,omitempty"`
 	JoinedAt    string   `json:"joinedAt"`
 
+	// A member can be held independently of a pause of the whole swarm.
+	Paused      bool `json:"paused,omitempty"`
+	Interrupted bool `json:"interrupted,omitempty"`
+	StopPending bool `json:"stopPending,omitempty"`
+	inFlight    int  // host starts outside the lock
+	stopping    chan struct{}
+	stopFailed  bool
+
 	// Answered: the last post up to which the person has answered this
 	// member in its own chat, not on the board.
 	Answered int `json:"answered,omitempty"`
@@ -108,6 +116,8 @@ type State struct {
 	Cwd         *string   `json:"cwd"`
 	Members     Members   `json:"members"`
 	Channels    []Channel `json:"channels"`
+	Paused      bool      `json:"paused,omitempty"`
+	Ended       bool      `json:"ended,omitempty"` // explicit End, unlike a coordinator's [done]
 	Done        *Done     `json:"done,omitempty"`
 	Monitor     *Monitor  `json:"monitor"`
 	NextSeq     int       `json:"nextSeq"`

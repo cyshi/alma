@@ -63,13 +63,28 @@ waiting to be delivered), the monitor posts a `stall` to the coordinator,
 listing who waits and who is not done. Again no sooner than 10 minutes
 later, at most 3 times until someone works again.
 
+## Stop and resume
+
+On desktop and in the browser, Stop in the coordinator's chat pauses the
+whole swarm. The strip keeps Stop available while the coordinator waits.
+Stop in a worker's chat pauses just that worker. Resume in the same place
+continues interrupted work and delivers queued mentions. Resuming the group
+leaves individually paused workers on hold.
+
+The Go server saves the hold before interrupting turns. While paused, the
+board keeps posts across restarts. No mention, reminder or stall check
+starts work. If an interrupt cannot be confirmed, Retry checks again.
+End swarm stops the turns and keeps the board and chats for reference.
+Only a normal coordinator `[done]` can be reopened by new assignments.
+
 ## The UI
 
 GET `/api/herdr/swarm?pane=<pane>&etag=<etag>` returns the swarm a pane is
 in — `{swarm:null}`, `{unchanged:true}`, or the snapshot (swarm, members,
 the last 600 posts, edges, channels, plan). Clients poll it every 2 s while
 the chat is open. The person acts with POST `/swarm/post {as:"you"}`,
-`/swarm/kill {as:"you"}`, `/swarm/end`.
+`/swarm/kill {as:"you"}`, `/swarm/end`. Hosts with `swarm.control` also take
+`/swarm/pause {pane, paused}` or `{id, paused}` for the whole group.
 
 - **Strip** over the composer: a dot per member (working ones breathe), the
   title, who is at work, "Needs you", done/workers.
