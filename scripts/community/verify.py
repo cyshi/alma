@@ -25,10 +25,11 @@ feed = release / "latest-mac.yml"
 archive = release / f"alma-{version}-mac-arm64.zip"
 blockmap = release / (archive.name + ".blockmap")
 dmg = release / f"alma-{version}-mac-arm64.dmg"
+dmg_map = release / (dmg.name + ".blockmap")
 app_name = "Alma Community.app"
 meta = json.loads(Path("desktop-native/build/.pack/darwin-arm64/mygo.json").read_text())
 target = "https://github.com/cyshi/alma/releases/latest/download/"
-require({p.name for p in release.iterdir()} == {p.name for p in (archive, dmg, blockmap, feed)}, "Unexpected release files")
+require({p.name for p in release.iterdir()} == {p.name for p in (archive, dmg, blockmap, dmg_map, feed)}, "Unexpected release files")
 
 def check_app(app):
     run("codesign", "--verify", "--deep", "--strict", app)
@@ -62,11 +63,14 @@ def digest(p, algo):
     return h
 
 text = feed.read_text()
-checksum = base64.b64encode(digest(archive, "sha512").digest()).decode()
-for line in [f"version: {version}", "product: alma-native", f"  - url: {archive.name}",
-             f"    size: {archive.stat().st_size}", f"    sha512: {checksum}"]:
-    require(line in text.splitlines(), "Invalid feed field " + line)
-require(blockmap.stat().st_size > 0, "Missing blockmap")
+require(text.startswith(f"version: {version}\nproduct: alma-native\nfiles:\n"), "Wrong update feed")
+for file, index in [(archive, blockmap), (dmg, dmg_map)]:
+    checksum = base64.b64encode(digest(file, "sha512").digest()).decode()
+    if checksum.startswith("+"):
+        checksum = "'" + checksum + "'"
+    entry = f"  - url: {file.name}\n    sha512: {checksum}\n    size: {file.stat().st_size}\n"
+    require(entry in text, "Invalid feed entry " + file.name)
+    require(index.stat().st_size > 0, "Missing blockmap")
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     run("ditto", "-x", "-k", archive, root)
@@ -78,4 +82,4 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         run("hdiutil", "detach", mount)
 (release / "SHA256SUMS").write_text("".join(
-    f"{digest(p, 'sha256').hexdigest()}  {p.name}\n" for p in (archive, dmg, blockmap, feed)))
+    f"{digest(p, 'sha256').hexdigest()}  {p.name}\n" for p in (archive, dmg, blockmap, dmg_map, feed)))
