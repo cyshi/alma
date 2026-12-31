@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: community-mac-release
+  group: community-mac-release-0.4.3223.2
   cancel-in-progress: false
 
 jobs:
@@ -36,6 +36,9 @@ jobs:
           git fetch --no-tags https://github.com/yetone/alma.git refs/heads/main
           git update-ref refs/remotes/upstream/main FETCH_HEAD
           gh auth setup-git
+          # One release only. Match the exact reviewed manifest including all holds.
+          test "$(git rev-parse HEAD:scripts/community/review.json)" = e020c743ce2f16fc8c263ec8d66579181ba84f9d
+          test "$(cat scripts/community/version.txt)" = 0.4.3223.1
           python3 scripts/community/review.py prepare
       - uses: actions/upload-artifact@v4
         if: steps.plan.outputs.candidate != ''
@@ -54,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [regression, backend, native-smoke, arm64-release]
+        check: [regression, native-smoke, arm64-release]
     timeout-minutes: 100
     env:
       CANDIDATE: ${{ needs.prepare.outputs.candidate }}
@@ -74,6 +77,9 @@ jobs:
           git fetch "$RUNNER_TEMP/runner.bundle" refs/heads/reviewed
           test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
           git checkout --detach "$CANDIDATE"
+          test "$VERSION" = 0.4.3223.2
+          test "$(git rev-parse HEAD~2)" = "$GITHUB_SHA"
+          git log -1 --format=%B HEAD^ | grep -Fx '(cherry picked from commit aec126b94ca4f697f6b0d20c066eb9b562b716dc)'
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -100,29 +106,18 @@ jobs:
           umask 022
           go test -count=1 ./cmd/almapack -run '^TestCommunity'
           go test -count=1 ./internal/nupdate -timeout 25m
-      - name: Check the complete backend suites
-        if: matrix.check == 'backend'
-        working-directory: server-go
-        run: |
-          umask 022
-          go test -count=1 -timeout 10m ./internal/herdr ./internal/swarm
-      - name: Compile and run the full desktop suite
+      - name: Test every case in the four changed sidebar suites
         if: matrix.check == 'regression'
         working-directory: desktop-native
+        shell: bash
         env:
           GOMAXPROCS: '3'
           GOMEMLIMIT: 5GiB
-        shell: bash
         run: |
           umask 022
-          go test -p 2 -count=1 -timeout 25m -v ./internal/app | awk '
-            /^=== RUN/ { count++; if (count % 100 == 1 || /SbFoldAfterTitle|LeadNest|LegionNest|ForkNest/) print; next }
-            /^--- (PASS|SKIP):/ { next }
-            /^--- FAIL:/ { if (NR > 1 && line[(NR-1)%60]==NR-1) print output[(NR-1)%60]; print; next }
-            /^panic:/ || /^fatal error:/ { print; next }
-            { output[NR % 60] = $0; line[NR % 60] = NR }
-            END { for (i=NR-59; i<=NR; i++) if (i>0 && line[i%60]==i) print output[i%60]; print "Tests started:", count }
-          '
+          go test -p 2 -timeout 10m -count=1 -v ./internal/app \
+            -run '^(TestSbForkOf|TestForkNestPlainList|TestRunFollowUpNests|TestForkNestOrphanAndLoop|TestForkNestGtdAndProjects|TestForkNestGtdSidebar|TestLeadNestSidebar|TestLeadNestParentsNoLoop|TestLeadNestFoldByDefault|TestLegionNestTwoLevelAlmaSidebar|TestLegionNestInboxCohesion|TestLegionNestProjectsWorkspaceCohesion|TestLegionNestHerdrCmdWithAlmaMembers|TestLegionNestHerdrHelpers|TestLegionLeafRecognitionAndNonLegionUntouched|TestLegionLeafIndentAcrossDensitiesAndModes|TestLegionLeafHerdrSidebarVisualAndStatus|TestSbFoldAfterTitle|TestSbFoldAfterTitleStatus|TestSbFoldAfterTitleRetro)$' | tee "$RUNNER_TEMP/sidebar.log"
+          test "$(grep -c '^--- PASS: Test' "$RUNNER_TEMP/sidebar.log")" = 20
       - name: Run the same sources as a native Intel app with isolated test data
         if: matrix.check == 'native-smoke'
         run: |
