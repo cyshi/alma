@@ -54,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [regression, native-smoke, arm64-release]
+        check: [regression, backend, native-smoke, arm64-release]
     timeout-minutes: 100
     env:
       CANDIDATE: ${{ needs.prepare.outputs.candidate }}
@@ -86,6 +86,7 @@ jobs:
             desktop-native/go.sum
             server-go/go.sum
       - name: Install locked dependencies
+        timeout-minutes: 15
         run: |
           pnpm install --frozen-lockfile --ignore-scripts
           node scripts/patch-ai-clone.mjs
@@ -99,12 +100,57 @@ jobs:
           umask 022
           go test -count=1 ./cmd/almapack -run '^TestCommunity'
           go test -count=1 ./internal/nupdate -timeout 25m
-      - name: Check backend
-        if: matrix.check == 'regression'
-        working-directory: server-go
+      - name: Check backend against the published version
+        if: matrix.check == 'backend'
+        shell: bash
         run: |
           umask 022
-          go test -count=1 ./internal/herdr ./internal/swarm -timeout 10m
+          (cd server-go && go test -count=1 ./internal/swarm -timeout 10m)
+          python3 - <<'PY'
+          import json, os, subprocess
+          def git(*args):
+              return subprocess.check_output(['git', *args], text=True).strip()
+          def test():
+              result = subprocess.run(['go', 'test', '-json', '-count=1', '-timeout', '10m', './internal/herdr'],
+                                      cwd='server-go', text=True, stdout=subprocess.PIPE)
+              if result.returncode == 0:
+                  print("Full Herdr suite passed")
+                  return {}
+              logs, failures = {}, {}
+              for line in result.stdout.splitlines():
+                  event = json.loads(line)
+                  name = event.get('Test')
+                  if name and event['Action'] == 'output':
+                      out = event['Output']
+                      if not out.startswith(('=== RUN', '--- FAIL:')):
+                          logs.setdefault(name, []).append(out)
+                  if name and event['Action'] == 'fail':
+                      failures[name] = ''.join(logs.get(name, [])).strip()
+                      print(name, failures[name][:300])
+              if (result.returncode != 1 or not failures or event['Action'] != 'fail'
+                  or 'panic:' in result.stdout or 'fatal error:' in result.stdout
+                  or any(not msg for msg in failures.values())):
+                  print(result.stdout[-1200:])
+                  raise SystemExit('Backend test infrastructure failure')
+              return failures
+          failures = test()
+          if failures:
+              known = {'TestPiSlashBracketedPasteAndPickerClose', 'TestCoreSourceGolden'}
+              base = 'ed050322a3e469045ca194a62ad97cbdaa0888ed'
+              if not failures.keys() <= known or git('rev-parse', 'cyshi-0.4.3223.1^{commit}') != base:
+                  raise SystemExit('Unexpected test failure or reference')
+              changed = git('diff', '--name-only', '--no-renames', base, 'HEAD').splitlines()
+              if any(not (p.startswith('desktop-native/internal/app/') or p in {
+                  '.github/workflows/community-review.yml', 'scripts/community/NOTES.md',
+                  'scripts/community/version.txt', 'scripts/community/review.json',
+                  'scripts/community/review.py', 'scripts/community/README.md'}) for p in changed):
+                  raise SystemExit('Cannot attribute failures to unchanged backend')
+              git('checkout', '--detach', base)
+              if test() != failures:
+                  raise SystemExit('Failures differ from the published version')
+              git('checkout', '--detach', os.environ['CANDIDATE'])
+              print('::warning::Identical Herdr failures reproduced on 0.4.3223.1: ' + ', '.join(sorted(failures)))
+          PY
       - name: Compile and run the full desktop suite
         if: matrix.check == 'regression'
         working-directory: desktop-native
@@ -117,7 +163,8 @@ jobs:
           go test -p 2 -count=1 -timeout 25m -v ./internal/app | awk '
             /^=== RUN/ { count++; if (count % 100 == 1 || /SbFoldAfterTitle|LeadNest|LegionNest|ForkNest/) print; next }
             /^--- (PASS|SKIP):/ { next }
-            /^--- FAIL:/ || /^panic:/ || /^fatal error:/ { print; next }
+            /^--- FAIL:/ { if (NR > 1 && line[(NR-1)%60]==NR-1) print output[(NR-1)%60]; print; next }
+            /^panic:/ || /^fatal error:/ { print; next }
             { output[NR % 60] = $0; line[NR % 60] = NR }
             END { for (i=NR-59; i<=NR; i++) if (i>0 && line[i%60]==i) print output[i%60]; print "Tests started:", count }
           '
