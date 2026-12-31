@@ -5,7 +5,26 @@
 1. Update NOTES.md and set version.txt to the version from the root package.json followed by a positive fourth component. For example, the first community build for 0.4.3223 is 0.4.3223.1. Use a version higher than the last published build.
 2. Commit both files and push to dev on cyshi/alma. A change to version.txt, the workflow, or verify.py starts Alma Community in Actions. Keep dev at that commit until the draft is ready.
 3. Check that both copies of the app passed the privacy tests. Confirm the draft targets the expected commit and contains only the DMG, ZIP, their two blockmaps, latest-mac.yml and SHA256SUMS. Review the release notes and source links. Never upload a locally signed app.
-4. From the repository root, publish the reviewed draft as Latest.
+4. The GitHub Mac cross-compiles for arm64 and checks binary architectures. On an Apple Silicon Mac, download the reviewed draft, verify its checksums, and run the native self-test with temporary data before publishing.
+
+```sh
+(
+  set -eu
+  version=$(cat scripts/community/version.txt)
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  cd "$work"
+  gh release download "cyshi-$version" --repo cyshi/alma
+  shasum -a 256 -c SHA256SUMS
+  ditto -x -k "alma-$version-mac-arm64.zip" .
+  codesign --verify --deep --strict 'Alma Community.app'
+  mkdir home data
+  HOME="$work/home" ALMA_SELFTEST_DATA_DIR="$work/data" ALMA_SELFTEST_REPORT="$work/report.json" \
+    ALMA_PORT= ALMA_SERVER_CMD= ALMA_DATA_DIR= 'Alma Community.app/Contents/MacOS/Alma Community' --self-test
+)
+```
+
+5. From the repository root, publish the reviewed draft as Latest.
 
 ```sh
 gh release edit "cyshi-$(cat scripts/community/version.txt)" --repo cyshi/alma --draft=false --latest
