@@ -92,12 +92,35 @@ jobs:
           node scripts/fix-node-pty.mjs
           pnpm build:tui
           pnpm build:computer-use-mcp
-      - name: Run desktop, updater and backend tests
+      - name: Check community packaging and updater
         if: matrix.check == 'regression'
+        working-directory: desktop-native
         run: |
           umask 022
-          (cd desktop-native && go test ./cmd/almapack -run '^TestCommunity' && go test ./internal/nupdate ./internal/app -timeout 25m)
-          (cd server-go && go test ./internal/herdr ./internal/swarm -timeout 10m)
+          go test -count=1 ./cmd/almapack -run '^TestCommunity'
+          go test -count=1 ./internal/nupdate -timeout 25m
+      - name: Check backend
+        if: matrix.check == 'regression'
+        working-directory: server-go
+        run: |
+          umask 022
+          go test -count=1 ./internal/herdr ./internal/swarm -timeout 10m
+      - name: Compile and run the full desktop suite
+        if: matrix.check == 'regression'
+        working-directory: desktop-native
+        env:
+          GOMAXPROCS: '3'
+          GOMEMLIMIT: 5GiB
+        shell: bash
+        run: |
+          umask 022
+          go test -p 2 -count=1 -timeout 25m -v ./internal/app | awk '
+            /^=== RUN/ { count++; if (count % 100 == 1 || /SbFoldAfterTitle|LeadNest|LegionNest|ForkNest/) print; next }
+            /^--- (PASS|SKIP):/ { next }
+            /^--- FAIL:/ || /^panic:/ || /^fatal error:/ { print; next }
+            { output[NR % 60] = $0; line[NR % 60] = NR }
+            END { for (i=NR-59; i<=NR; i++) if (i>0 && line[i%60]==i) print output[i%60]; print "Tests started:", count }
+          '
       - name: Run the same sources as a native Intel app with isolated test data
         if: matrix.check == 'native-smoke'
         run: |
