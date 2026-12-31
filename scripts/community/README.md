@@ -13,6 +13,8 @@ Open issues from the [full run](https://github.com/cyshi/alma/actions/runs/52976
 - The desktop suite timed out after 25 minutes. It reported failures in `TestAlmaGuideSkillMatchesTheApp`, `TestBotRoomCapsuleOutlivesASnapshot` and `TestButtonsDrawThroughMgBtn`. The remaining tests did not finish.
 - Herdr reported `TestPiSlashBracketedPasteAndPickerClose` and `TestCoreSourceGolden` on both the candidate and 0.4.3223.1. The baseline also reported `TestClaudeModelsRouteListed` in one run. These failures are unresolved.
 
+[The unmodified upstream baseline](https://github.com/cyshi/alma/actions/runs/52987289749/job/164060819281) at `2b00f3ccc` reproduced all five named candidate failures on an Intel Mac. The [previous desktop build](https://github.com/cyshi/alma/actions/runs/52982331615/job/164048645442) reproduced the three desktop failures. The [backend repeat](https://github.com/cyshi/alma/actions/runs/52976071343/job/164043868722) matched both Herdr failures exactly on the candidate and the previous version. This comparison did not determine the cause of the suite timeout or test the newest upstream revision. The diagnostic job records test outcomes, so its completion status alone does not imply the tests passed.
+
 ## Manual publishing from dev
 
 1. Update NOTES.md and set version.txt to the version from the root package.json followed by a positive fourth component. For example, the first community build for 0.4.3223 is 0.4.3223.1. Use a version higher than the last published build.
