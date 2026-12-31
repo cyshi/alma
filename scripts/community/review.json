@@ -1,21 +1,21 @@
 {
-  "since": "2b00f3ccce4b547827bd5e9460baac58a0fb3d6a",
-  "through": "aa32d98937f0d292776dc9506bc61e6d6f725583",
-  "fixes": {
-    "aec126b94ca4f697f6b0d20c066eb9b562b716dc": "修复侧栏对话折叠箭头导致标题错位的问题"
-  },
-  "pending": {
-    "67b70de132f3cd699ed96a925039a692d7dcafcf": "R",
-    "b8e6c2543fdca31ac9b32e1f094d835a939612d7": "R",
-    "e66feb3af8ed05428a70d39f3a041c5fcf00ef0a": "F",
-    "c1db28c26021ee2051f33b7123b5f4f1e12f754c": "R",
-    "9d9d9ce23e715993c1ae2d072ed3314f81923cb6": "F",
-    "e3c096f4481cf462ab7ea8aae28fc84ec5126346": "F",
-    "893af67d44bda35962f3631dae583654c736673c": "R",
-    "a74e197341155525ea06fe03699731a3e8518f10": "F",
-    "1ba7b4182f8180af7b2f10816ac81f522d479a86": "R",
-    "a7cc8684d938441e5687c0cc8be35c16a2f0a333": "F",
-    "9eeae23deffbd77121f096dd3c891f4cc3407f59": "F"
-  },
-  "approved": {}
+    "since": "2b00f3ccce4b547827bd5e9460baac58a0fb3d6a",
+    "through": "aa32d98937f0d292776dc9506bc61e6d6f725583",
+    "fixes": {
+        "aec126b94ca4f697f6b0d20c066eb9b562b716dc": "修复侧栏对话折叠箭头导致标题错位的问题"
+    },
+    "pending": {
+        "67b70de132f3cd699ed96a925039a692d7dcafcf": "R",
+        "b8e6c2543fdca31ac9b32e1f094d835a939612d7": "R",
+        "e66feb3af8ed05428a70d39f3a041c5fcf00ef0a": "F",
+        "c1db28c26021ee2051f33b7123b5f4f1e12f754c": "R",
+        "9d9d9ce23e715993c1ae2d072ed3314f81923cb6": "F",
+        "e3c096f4481cf462ab7ea8aae28fc84ec5126346": "F",
+        "893af67d44bda35962f3631dae583654c736673c": "R",
+        "a74e197341155525ea06fe03699731a3e8518f10": "F",
+        "1ba7b4182f8180af7b2f10816ac81f522d479a86": "R",
+        "a7cc8684d938441e5687c0cc8be35c16a2f0a333": "F",
+        "9eeae23deffbd77121f096dd3c891f4cc3407f59": "F"
+    },
+    "approved": {}
 }
