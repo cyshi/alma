@@ -21,7 +21,7 @@ import { SERVER_WORKERS } from './server-workers';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
 
-const { version } = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8')) as { version: string };
+const version = process.env.ALMA_COMMUNITY_VERSION || (JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8')) as { version: string }).version;
 
 const result = await esbuild.build({
     entryPoints: [path.join(root, 'electron/headless/server-entry.ts')],

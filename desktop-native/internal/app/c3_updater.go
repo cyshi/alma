@@ -29,6 +29,15 @@ const c3UpdPrewarmDelay = 60 * time.Second
 
 // c3NewUpdater is the packaged build's updater.
 func c3NewUpdater(c *nupdate.Config) *nupdate.Updater {
+	if c != nil && c.URL == nupdate.CommunityURL {
+		// Community release notes travel inside its feed. Never mix in upstream
+		// release notes or differential download bases from the official app.
+		dir := c3UpdCacheDir()
+		if dir != "" {
+			dir += "-community"
+		}
+		return &nupdate.Updater{Config: c, Client: c3UpdClient(), CacheDir: dir, Language: i18n.Language}
+	}
 	return &nupdate.Updater{Config: c, Client: c3UpdClient(), CacheDir: c3UpdCacheDir(), NotesBesideFeed: true, NotesURL: nupdate.ReleasesURL, NotesFeedURL: nupdate.ReleasesAtomURL, Language: i18n.Language}
 }
 

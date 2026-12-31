@@ -564,7 +564,7 @@ func (p *packer) stage() error {
 	// mygo.json: desktop-native's, with what packaging adds.
 	ent := filepath.Join(p.wt, "packaging", "entitlements.mac.plist")
 	cfg := map[string]any{
-		"name":       "Alma",
+		"name":       p.macName(),
 		"slug":       "alma",
 		"identifier": envOr("ALMA_NATIVE_IDENTIFIER", "com.yetone.alma"),
 		"version":    p.version,
@@ -580,6 +580,12 @@ func (p *packer) stage() error {
 			"helperEntitlements": map[string]string{z1RuntimeRel("darwin"): ent},
 			"infoPlist":          macInfoPlist(),
 		},
+	}
+	if p.community {
+		cfg["identifier"] = "com.cyshi.alma.community"
+		if err := p.communityLicenses(res, node); err != nil {
+			return err
+		}
 	}
 	// Info.plist keys desktop-native's own mygo.json sets (speech input's
 	// NSMicrophoneUsageDescription, ...) win over the defaults above.

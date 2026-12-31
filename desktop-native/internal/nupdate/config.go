@@ -94,6 +94,9 @@ func UpdateArch(goos, goarch string, translated bool) string {
 	return goarch
 }
 
+// CommunityURL stays stable while the release assets move with the latest tag.
+const CommunityURL = "https://github.com/cyshi/alma/releases/latest/download/"
+
 // ConfigText is the ConfigFile the packager writes.
 func ConfigText(url, channel string) string {
 	return fmt.Sprintf("# Written by cmd/almapack: the native app's update feed (see PACKAGING.md).\nprovider: generic\nurl: %s\nchannel: %s\nproduct: %s\n", quote(url), quote(channel), Product)

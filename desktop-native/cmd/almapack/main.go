@@ -41,6 +41,7 @@ type packer struct {
 	installer     bool
 	selfTest      bool
 	skipFeed      bool
+	community     bool
 
 	proj string // generated mygo project
 
@@ -75,6 +76,7 @@ func run() error {
 	flag.BoolVar(&p.selfTest, "self-test", false, "run the packaged app's --self-test afterwards (host platform only)")
 	flag.BoolVar(&p.skipFeed, "skip-feed", false, "do not write zips and feeds")
 	flag.StringVar(&webOnly, "web-only", "", "only build the Web UI (the app for browsers) into this directory (web.go)")
+	flag.BoolVar(&p.community, "community", false, "package Alma Community for cyshi/alma (Apple Silicon, ad hoc)")
 	p.k2Flags()
 	p.x4Flags()
 	p.z1Flags()
@@ -137,6 +139,11 @@ func run() error {
 	p.identity = firstEnv("ALMA_MAC_SIGN_IDENTITY", "CSC_NAME")
 	if p.goos == "darwin" && p.identity == "" {
 		logf("No ALMA_MAC_SIGN_IDENTITY: signing ad hoc (runs on this Mac only; no notarization)")
+	}
+	if p.community {
+		if err := p.configureCommunity(); err != nil {
+			return err
+		}
 	}
 	if err := p.x4SignPrepare(); err != nil { // x4_sign.go
 		return err
@@ -302,7 +309,7 @@ func (p *packer) build() (string, error) {
 	}
 	dir := filepath.Join(appOut, p.goos+"-"+p.goarch)
 	if p.goos == "darwin" {
-		app := filepath.Join(dir, "Alma.app")
+		app := filepath.Join(dir, p.macName()+".app")
 		if !exists(app) {
 			return "", fmt.Errorf("mygo made no %s", app)
 		}
@@ -315,7 +322,7 @@ func (p *packer) build() (string, error) {
 func (p *packer) exeIn(app string) string {
 	switch p.goos {
 	case "darwin":
-		return filepath.Join(app, "Contents", "MacOS", "Alma")
+		return filepath.Join(app, "Contents", "MacOS", p.macName())
 	case "windows":
 		return filepath.Join(app, "Alma.exe")
 	}

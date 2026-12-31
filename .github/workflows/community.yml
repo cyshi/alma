@@ -1,0 +1,90 @@
+name: Alma Community
+on:
+  push:
+    branches: [dev]
+    paths:
+      - scripts/community/version.txt
+      - scripts/community/verify.py
+      - .github/workflows/community.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: community-mac-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'cyshi/alma' && github.ref == 'refs/heads/dev'
+    runs-on: macos-15
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.4'
+          cache: pnpm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop-native/go.mod
+          cache-dependency-path: |
+            desktop-native/go.sum
+            server-go/go.sum
+      - name: Prepare clean Apple Silicon build
+        run: |
+          test "$(uname -m)" = arm64
+          pnpm install --frozen-lockfile --ignore-scripts
+          node scripts/patch-ai-clone.mjs
+          node scripts/fix-node-pty.mjs
+          pnpm build:tui
+          pnpm build:computer-use-mcp
+      - name: Test packaging and updater
+        working-directory: desktop-native
+        run: |
+          go test ./cmd/almapack -run '^TestCommunity'
+          go test ./internal/nupdate
+      - name: Build ad hoc app, DMG, update archive and feed
+        run: |
+          bash desktop-native/scripts/package.sh -community -dmg -self-test \
+            -version "$(cat scripts/community/version.txt)" -notes "$PWD/scripts/community/NOTES.md"
+      - name: Verify privacy, mounted DMG and update archive
+        run: python3 scripts/community/verify.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: community-mac-arm64
+          path: desktop-native/build/package/release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: community-mac-arm64
+          path: dist
+      - name: Stage verified assets in a GitHub Release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum --check SHA256SUMS)
+          version=$(cat scripts/community/version.txt)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[1-9][0-9]*$ ]]
+          test "$(gh api repos/cyshi/alma/commits/dev --jq .sha)" = "$GITHUB_SHA"
+          cat scripts/community/NOTES.md > "$RUNNER_TEMP/notes"
+          echo >> "$RUNNER_TEMP/notes"
+          echo "[Source](https://github.com/cyshi/alma/tree/$GITHUB_SHA) · [Licenses and corresponding sources](https://github.com/cyshi/alma/blob/$GITHUB_SHA/scripts/community/SOURCES.md)" >> "$RUNNER_TEMP/notes"
+          gh release create "cyshi-$version" --repo cyshi/alma --draft --target "$GITHUB_SHA" \
+            --title "Alma Community $version · macOS arm64" --notes-file "$RUNNER_TEMP/notes" dist/*
