@@ -111,7 +111,8 @@ jobs:
             -target darwin/arm64 -fetch-node 22.23.4 \
             -version "$VERSION" -notes "$PWD/scripts/community/NOTES.md"
           app="desktop-native/build/package/app/darwin-arm64/Alma Community.app"
-          lipo -verify_arch arm64 "$app/Contents/MacOS/Alma Community"
+          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          lipo "$app/Contents/MacOS/$exe" -verify_arch arm64
           python3 scripts/community/verify.py
       - uses: actions/upload-artifact@v4
         if: matrix.check == 'arm64-release'
