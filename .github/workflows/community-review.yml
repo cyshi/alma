@@ -2,7 +2,7 @@ name: Community review
 on:
   push:
     branches: [dev]
-    paths: [scripts/community/review.json, .github/workflows/community-review.yml]
+    paths: [scripts/community/review.json]
 
 permissions:
   contents: read
@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.repository == 'cyshi/alma' && github.actor == 'cyshi' && !startsWith(github.event.head_commit.message, 'diagnose(community):')
+    if: github.repository == 'cyshi/alma' && github.actor == 'cyshi'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
@@ -175,49 +175,3 @@ jobs:
         run: |
           gh auth setup-git
           python3 scripts/community/review.py publish
-
-  upstream-baseline:
-    if: github.repository == 'cyshi/alma' && github.actor == 'cyshi' && startsWith(github.event.head_commit.message, 'diagnose(community):')
-    runs-on: macos-26-intel
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 2b00f3ccce4b547827bd5e9460baac58a0fb3d6a
-          persist-credentials: false
-      - name: Confirm unmodified upstream
-        run: |
-          test "$(git rev-parse HEAD)" = 2b00f3ccce4b547827bd5e9460baac58a0fb3d6a
-          git diff --exit-code
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: desktop-native/go.mod
-          cache-dependency-path: |
-            desktop-native/go.sum
-            server-go/go.sum
-      - name: Record the five tests on unmodified upstream for comparison only
-        shell: bash
-        env:
-          GOMAXPROCS: '3'
-          GOMEMLIMIT: 5GiB
-        run: |
-          umask 022
-          python3 - <<'PY'
-          import subprocess, json
-          for root, pkg, names in [
-             ('server-go','./internal/herdr', ['TestPiSlashBracketedPasteAndPickerClose','TestCoreSourceGolden']),
-             ('desktop-native','./internal/app', ['TestAlmaGuideSkillMatchesTheApp','TestBotRoomCapsuleOutlivesASnapshot','TestButtonsDrawThroughMgBtn'])]:
-              r = subprocess.run(['go','test','-p','2','-count=1','-json','-timeout','10m','-run','^('+'|'.join(names)+')$',pkg],
-                                 cwd=root, stdout=subprocess.PIPE, text=True)
-              result = {}
-              for line in r.stdout.splitlines():
-                  ev = json.loads(line)
-                  name = ev.get('Test')
-                  if ev.get('Output'):
-                      print(ev['Output'].rstrip())
-                  if name in names and ev['Action'] in ('pass','fail'):
-                      result[name] = ev['Action']
-              if set(result) != set(names):
-                  raise SystemExit('Some diagnostic tests did not run')
-              print('Upstream comparison:', result)
-          PY
