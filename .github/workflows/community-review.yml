@@ -2,7 +2,7 @@ name: Community review
 on:
   push:
     branches: [dev]
-    paths: [scripts/community/review.json]
+    paths: [scripts/community/review.json, .github/workflows/community-review.yml]
 
 permissions:
   contents: read
@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.repository == 'cyshi/alma' && github.actor == 'cyshi'
+    if: github.repository == 'cyshi/alma' && github.actor == 'cyshi' && !startsWith(github.event.head_commit.message, 'diagnose(community):')
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
@@ -220,3 +220,62 @@ jobs:
         run: |
           gh auth setup-git
           python3 scripts/community/review.py publish
+
+  sidebar-diagnostic:
+    if: github.repository == 'cyshi/alma' && github.actor == 'cyshi' && startsWith(github.event.head_commit.message, 'diagnose(community):')
+    runs-on: macos-26-intel
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify published baseline and apply only the sidebar patch in the disposable workspace
+        run: |
+          test "$(git rev-parse cyshi-0.4.3223.1^{commit})" = ed050322a3e469045ca194a62ad97cbdaa0888ed
+          git diff --exit-code cyshi-0.4.3223.1 HEAD -- desktop-native server-go shared
+          git cherry-pick --no-commit aec126b94ca4f697f6b0d20c066eb9b562b716dc
+          git diff --cached --stat
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.4'
+          cache: pnpm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop-native/go.mod
+          cache-dependency-path: |
+            desktop-native/go.sum
+            server-go/go.sum
+      - name: Install locked dependencies
+        timeout-minutes: 15
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          node scripts/patch-ai-clone.mjs
+          node scripts/fix-node-pty.mjs
+          pnpm build:tui
+          pnpm build:computer-use-mcp
+      - name: Test every case in the four changed sidebar suites
+        working-directory: desktop-native
+        shell: bash
+        env:
+          GOMAXPROCS: '3'
+          GOMEMLIMIT: 5GiB
+        run: |
+          umask 022
+          go test -p 2 -timeout 10m -count=1 -v ./internal/app \
+            -run '^(TestSbForkOf|TestForkNestPlainList|TestRunFollowUpNests|TestForkNestOrphanAndLoop|TestForkNestGtdAndProjects|TestForkNestGtdSidebar|TestLeadNestSidebar|TestLeadNestParentsNoLoop|TestLeadNestFoldByDefault|TestLegionNestTwoLevelAlmaSidebar|TestLegionNestInboxCohesion|TestLegionNestProjectsWorkspaceCohesion|TestLegionNestHerdrCmdWithAlmaMembers|TestLegionNestHerdrHelpers|TestLegionLeafRecognitionAndNonLegionUntouched|TestLegionLeafIndentAcrossDensitiesAndModes|TestLegionLeafHerdrSidebarVisualAndStatus|TestSbFoldAfterTitle|TestSbFoldAfterTitleStatus|TestSbFoldAfterTitleRetro)$' | tee "$RUNNER_TEMP/sidebar.log"
+          test "$(grep -c '^--- PASS: Test' "$RUNNER_TEMP/sidebar.log")" = 20
+      - name: Reproduce unrelated desktop failures on the published release
+        if: success() || failure()
+        shell: bash
+        env:
+          GOMAXPROCS: '3'
+          GOMEMLIMIT: 5GiB
+        run: |
+          umask 022
+          git restore --source=HEAD --staged --worktree -- desktop-native/internal/app
+          git checkout --detach cyshi-0.4.3223.1
+          cd desktop-native
+          go test -p 2 -count=1 -v -timeout 10m ./internal/app \
+            -run '^(TestAlmaGuideSkillMatchesTheApp|TestBotRoomCapsuleOutlivesASnapshot|TestButtonsDrawThroughMgBtn)$'
