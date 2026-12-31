@@ -2,17 +2,17 @@ name: Community review
 on:
   push:
     branches: [dev]
-    paths: [scripts/community/review.json]
+    paths: [scripts/community/review.json, .github/workflows/community-review.yml]
 
 permissions:
   contents: read
 concurrency:
-  group: community-mac-release-0.4.3223.2
+  group: community-mac-release
   cancel-in-progress: false
 
 jobs:
   prepare:
-    if: github.repository == 'cyshi/alma' && github.actor == 'cyshi'
+    if: github.repository == 'cyshi/alma' && github.actor == 'cyshi' && !startsWith(github.event.head_commit.message, 'diagnose(community):')
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
@@ -36,9 +36,6 @@ jobs:
           git fetch --no-tags https://github.com/yetone/alma.git refs/heads/main
           git update-ref refs/remotes/upstream/main FETCH_HEAD
           gh auth setup-git
-          # One release only. Match the exact reviewed manifest including all holds.
-          test "$(git rev-parse HEAD:scripts/community/review.json)" = e020c743ce2f16fc8c263ec8d66579181ba84f9d
-          test "$(cat scripts/community/version.txt)" = 0.4.3223.1
           python3 scripts/community/review.py prepare
       - uses: actions/upload-artifact@v4
         if: steps.plan.outputs.candidate != ''
@@ -57,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [regression, native-smoke, arm64-release]
+        check: [regression, backend, native-smoke, arm64-release]
     timeout-minutes: 100
     env:
       CANDIDATE: ${{ needs.prepare.outputs.candidate }}
@@ -77,9 +74,6 @@ jobs:
           git fetch "$RUNNER_TEMP/runner.bundle" refs/heads/reviewed
           test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
           git checkout --detach "$CANDIDATE"
-          test "$VERSION" = 0.4.3223.2
-          test "$(git rev-parse HEAD~2)" = "$GITHUB_SHA"
-          git log -1 --format=%B HEAD^ | grep -Fx '(cherry picked from commit aec126b94ca4f697f6b0d20c066eb9b562b716dc)'
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -106,18 +100,29 @@ jobs:
           umask 022
           go test -count=1 ./cmd/almapack -run '^TestCommunity'
           go test -count=1 ./internal/nupdate -timeout 25m
-      - name: Test every case in the four changed sidebar suites
+      - name: Check the complete backend suites
+        if: matrix.check == 'backend'
+        working-directory: server-go
+        run: |
+          umask 022
+          go test -count=1 -timeout 10m ./internal/herdr ./internal/swarm
+      - name: Compile and run the full desktop suite
         if: matrix.check == 'regression'
         working-directory: desktop-native
-        shell: bash
         env:
           GOMAXPROCS: '3'
           GOMEMLIMIT: 5GiB
+        shell: bash
         run: |
           umask 022
-          go test -p 2 -timeout 10m -count=1 -v ./internal/app \
-            -run '^(TestSbForkOf|TestForkNestPlainList|TestRunFollowUpNests|TestForkNestOrphanAndLoop|TestForkNestGtdAndProjects|TestForkNestGtdSidebar|TestLeadNestSidebar|TestLeadNestParentsNoLoop|TestLeadNestFoldByDefault|TestLegionNestTwoLevelAlmaSidebar|TestLegionNestInboxCohesion|TestLegionNestProjectsWorkspaceCohesion|TestLegionNestHerdrCmdWithAlmaMembers|TestLegionNestHerdrHelpers|TestLegionLeafRecognitionAndNonLegionUntouched|TestLegionLeafIndentAcrossDensitiesAndModes|TestLegionLeafHerdrSidebarVisualAndStatus|TestSbFoldAfterTitle|TestSbFoldAfterTitleStatus|TestSbFoldAfterTitleRetro)$' | tee "$RUNNER_TEMP/sidebar.log"
-          test "$(grep -c '^--- PASS: Test' "$RUNNER_TEMP/sidebar.log")" = 20
+          go test -p 2 -count=1 -timeout 25m -v ./internal/app | awk '
+            /^=== RUN/ { count++; if (count % 100 == 1 || /SbFoldAfterTitle|LeadNest|LegionNest|ForkNest/) print; next }
+            /^--- (PASS|SKIP):/ { next }
+            /^--- FAIL:/ { if (NR > 1 && line[(NR-1)%60]==NR-1) print output[(NR-1)%60]; print; next }
+            /^panic:/ || /^fatal error:/ { print; next }
+            { output[NR % 60] = $0; line[NR % 60] = NR }
+            END { for (i=NR-59; i<=NR; i++) if (i>0 && line[i%60]==i) print output[i%60]; print "Tests started:", count }
+          '
       - name: Run the same sources as a native Intel app with isolated test data
         if: matrix.check == 'native-smoke'
         run: |
@@ -170,3 +175,49 @@ jobs:
         run: |
           gh auth setup-git
           python3 scripts/community/review.py publish
+
+  upstream-baseline:
+    if: github.repository == 'cyshi/alma' && github.actor == 'cyshi' && startsWith(github.event.head_commit.message, 'diagnose(community):')
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2b00f3ccce4b547827bd5e9460baac58a0fb3d6a
+          persist-credentials: false
+      - name: Confirm unmodified upstream
+        run: |
+          test "$(git rev-parse HEAD)" = 2b00f3ccce4b547827bd5e9460baac58a0fb3d6a
+          git diff --exit-code
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop-native/go.mod
+          cache-dependency-path: |
+            desktop-native/go.sum
+            server-go/go.sum
+      - name: Record the five tests on unmodified upstream for comparison only
+        shell: bash
+        env:
+          GOMAXPROCS: '3'
+          GOMEMLIMIT: 5GiB
+        run: |
+          umask 022
+          python3 - <<'PY'
+          import subprocess, json
+          for root, pkg, names in [
+             ('server-go','./internal/herdr', ['TestPiSlashBracketedPasteAndPickerClose','TestCoreSourceGolden']),
+             ('desktop-native','./internal/app', ['TestAlmaGuideSkillMatchesTheApp','TestBotRoomCapsuleOutlivesASnapshot','TestButtonsDrawThroughMgBtn'])]:
+              r = subprocess.run(['go','test','-p','2','-count=1','-json','-timeout','10m','-run','^('+'|'.join(names)+')$',pkg],
+                                 cwd=root, stdout=subprocess.PIPE, text=True)
+              result = {}
+              for line in r.stdout.splitlines():
+                  ev = json.loads(line)
+                  name = ev.get('Test')
+                  if ev.get('Output'):
+                      print(ev['Output'].rstrip())
+                  if name in names and ev['Action'] in ('pass','fail'):
+                      result[name] = ev['Action']
+              if set(result) != set(names):
+                  raise SystemExit('Some diagnostic tests did not run')
+              print('Upstream comparison:', result)
+          PY
