@@ -75,8 +75,15 @@ def prepare():
     old = checked_id(data['since'])
     new = checked_id(data['through'])
     prior = {'through': baseline, 'pending': {}}
-    if git('ls-tree', before, '--', receipt):
-        prior = json.loads(git('show', before + ':' + receipt))
+    # An identical manifest (format-only commit) retries a failed build.
+    # Re-run the original scope checks, including every previous hold.
+    pivot = before
+    while git('ls-tree', pivot, '--', receipt):
+        saved = json.loads(git('show', pivot + ':' + receipt))
+        if saved != data:
+            prior = saved
+            break
+        pivot = git('log', '-1', '--format=%H', pivot, '--', receipt) + '^'
     check(old == prior['through'], 'Review range must continue from previous snapshot')
     check(ancestor(old, new) and ancestor(new, 'upstream/main'), 'Not an upstream fast-forward')
     main = git('rev-parse', 'origin/main')
@@ -186,6 +193,15 @@ def publish():
     cmd('gh', 'release', 'edit', tag, '--repo', repo, '--draft=false', '--latest')
     check(api('releases/latest')['tag_name'] == tag and api('git/ref/tags/' + tag)['object']['sha'] == candidate,
           'Verify published release')
+    url = 'https://github.com/' + repo + '/releases/latest/download/'
+    feed = subprocess.check_output(['curl', '--fail', '--silent', '--show-error', '--location',
+                                    '--retry', '5', '--retry-all-errors', '--max-time', '60',
+                                    url + 'latest-mac.yml'])
+    check(feed == (dist / 'latest-mac.yml').read_bytes(), 'Public update feed differs')
+    for ext in ('zip', 'dmg'):
+        cmd('curl', '--fail', '--silent', '--show-error', '--head', '--location',
+            '--retry', '4', '--retry-all-errors', '--max-time', '60', url + stem + ext)
+    print('Verified public feed and both download URLs')
     print('Published https://github.com/' + repo + '/releases/tag/' + tag)
 
 
